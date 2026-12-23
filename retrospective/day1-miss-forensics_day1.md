@@ -1,0 +1,54 @@
+## Forensic report — XAUUSD 2026-11-02, v2.4.0 case `v24a_01` (read-only; no files modified)
+
+**Verified inputs**
+- M15 store (`.../iter0_baseline_gc/store/mt5_bars/XAUUSD/timeframe=M15/date=2026-11-02/part.parquet`): 13:00 O3901.186 H3903.635 L3896.225 C3900.992; 13:15 O3900.943 H3909.511 L3896.317 C3909.228; 13:30 O3909.116 H3949.663 L3907.994 C3943.266 (range 41.669); 13:45 O3943.366 H3950.675 L3937.097 C3937.519; 14:00 O3937.463 H3950.314 L3934.681 C3940.243; 14:15 H3948.723 C3947.719; 14:30 H3965.218 C3954.677; 14:45 H3966.292 C3964.630. Session 13:00 low 3896.225 to 14:45 high 3966.292.
+- v24a_01 journal: 13 decisions, `sim_trades`=0, score `trade_count`=0, net $0.00 (`run_v240_wka/score_v24a_01_stress.json`; `SWEEP_PROGRESS.md:122-136`).
+- 14:15 context: ask 3940.411, bid 3940.243, spread 0.168, M15 ATR 9.696408; structure LEAN_BULL, macro STRONG_BULL, orderflow STRONG_BULL; inversion_sl 3903.535, swing_high 3919.456, swing_low 3903.535, last M15 low 3934.681, VWAP 3929.788, POC 3915.674, VAH 3946.174, VAL 3907.274. 14:00 context: ask 3937.687, ATR 9.239748, same pivots, VAL 3907.221, VWAP 3927.644, POC 3915.621.
+
+### 1. Missed move and whether it was tradeable under frozen v2.4.0
+- Move: 13:00 low 3896.225 → 14:45 high 3966.292 = **70.07 pts = 7.23× ATR** (9.696) [or 7.58× at 14:00 ATR]. Actionable leg 14:00 ask 3937.687 → 14:45 high 3966.292 = **+28.605 pts = 3.10× ATR = +1.34R** with the official structural stop (34.152 pts); with a 1.5×ATR floor stop it was **+2.06R MFE**. From 14:15 ask 3940.411 → high = +25.881 pts = 2.67×ATR; +1.78R MFE with floor stop.
+- **Strictly, not tradeable at any wake under frozen v2.4.0 rules.** 13:00–13:30 fail E1–E3 (`NO_CONSENSUS`); 13:45 fails R2/E1 (`SHOCK_HALT`, range 41.669 = 4.68× ATR); 14:00 and 14:15 pass E1–E5 but every §2-permitted stop anchor exceeds 2.5×ATR → `STOP_TOO_WIDE` (`playbook.md:60-63`); 14:30 is forced pre-high WAIT (30m to 15:00 event, `playbook.md:24-26,30-31`); 14:45+ blackout/cutoff/outside session. The v2.3.0 win (`v2a_03`: BUY 0.03 @3941.202, SL 3925.866, TP 3960.774, +$58.72 / +1.276R) came from a **PM deviation**: it used the 1.5×ATR floor even though `invalidation_sl` was wider than 2.5×ATR, while its own 14:00 decision was `STOP_TOO_WIDE` (journal v2a_03; `SWEEP_PROGRESS.md:127-134`).
+
+### 2. Blocking reasons in order, classified
+1. **13:00, 13:15, 13:30 `NO_CONSENSUS`** — normal entry-gate selectivity (E1–E3) + bad luck that structure/macro were conflicting/neutral before the breakout. Not a defect (`playbook.md:41-50`).
+2. **13:45 `SHOCK_HALT`** — rule strictness (shock >3.0× ATR) + bad luck that the breakout bar itself was 4.68×ATR. Risk rail by design, not a geometry bug (`playbook.md:32-34`; `structure_analyst.md:47-48`).
+3. **14:00 `STOP_TOO_WIDE`** — primary defect: **rule gap + rule strictness**. `invalidation_sl` 3903.535 = 34.152 pts = **3.70×ATR raw (3.95× buffered)**; GC VAL 3907.221 = 3.30× raw (3.55× buffered); both >2.5× cap. PM followed §2 correctly.
+4. **14:15 `STOP_TOO_WIDE`** — same defect: invalidation 3903.535 = 36.876 pts = **3.80× raw (4.05× buffered)**; VAL 3907.274 = 3.42× raw (3.67× buffered). PM complied; v2.3.0 PM deviated.
+5. **14:30 `FORCED_WAIT_PRE_HIGH_30M`** — timing (R1 30m pre-high stand-down), plus cutoff contradiction (`playbook.md:24` says forced wait ≥14:45; `playbook.md:35` says no entry at/after 14:30). A 15:00 high-impact event consumed the only remaining wake.
+6. **14:45–16:00 forced waits/blackout/outside session** — timing/session rails, by design.
+7. **PM inconsistency/ambiguity** — v2.3.0 PM applied the 1.5× floor when §2 says skip when wider than 2.5×; the playbook has no fallback to resolve this, so the same setup drew WAIT at 14:00 and PROPOSE at 14:15.
+8. **Bad luck** — shock-sized breakout bar and 15:00 high-impact event truncated the day to two usable wakes.
+
+### 3. Is §2 stop geometry broken? Proposed minimal edit and 14:15 recomputation
+Yes — §2 is **incomplete/defective in effect**:
+- `structure_analyst.md:58-60` defines `invalidation_sl` as `min(Lo, swing_low)` for BULL / `max(H, swing_high)` for BEAR — i.e. it systematically takes the **farther** of last-bar extreme and confirmed pivot. At 14:15, Lo 3934.681 vs swing_low 3903.535 → returned the stale 3903.535 (swing pivots are from 05:45/07:00, `context.structure.timeframes.M15.confirmed_swings`). After the 41.7-pt shock bar, ATR rose 5.74→8.91→9.24→9.70, so the invalidation became 3.7–4.0×ATR.
+- `playbook.md:60-63` allows only `invalidation_sl` or GC `vah`/`val`, with no anchor precedence/fallback; the 2.5× cap applies to a far anchor → mandatory skip even when valid tighter anchors exist.
+- 2-agent tier has no GC levels (`orderflow` absent; vah/val null), so its only anchor dies too → 7 `STOP_TOO_WIDE` skips (`retro-policy-review.md:17-18`; verified below).
+- The 2.5× cap is not a risk-budget necessity: the risk engine sizes volume to max 0.5% ($50) with volume_min 0.01 (`src/agentic_trading/risk/engine.py:2106-2155,2018-2035`); a 4×ATR 39.3-pt stop sizes to 0.01 lot ≈ $39 risk, within budget. Keep the cap as a strategy choice, but add fallback.
+
+**Concrete minimal edit (`playbook.md:60-63`; mirror the constraint in `lead_desk_pm.md:33-45`):**
+> If `structure.invalidation_sl` + 0.25×ATR buffer is wider than 2.5×ATR, do **not** skip; select the nearest stop-side anchor (closest price to entry) among: GC `vah`/`val`, nearest confirmed structural pivot (`swing_high` for BUY below entry / `swing_low` for SELL above entry), projected `vwap`/`poc`, prior-session high/low, or last closed M15 bar extreme (low for BUY, high for SELL). If its 0.25×ATR-buffered stop is still wider than 2.5×ATR, use the `1.5×ATR` floor (`entry − 1.5×ATR` BUY / `entry + 1.5×ATR` SELL) and record `STOP_FLOOR_FALLBACK`; if narrower than 1.5×ATR, widen to the 1.5×ATR floor. Skip (`STOP_TOO_WIDE`) only when no finite stop-side anchor exists. Keep the 1.5–2.5× band and 0.25× buffer otherwise.
+
+**14:15 recomputation (entry 3940.411, ATR 9.696; 1.5×=14.545, 2.5×=24.241):**
+| Candidate anchor | Stop (±0.25×ATR=2.424) | Width | Status | TP (+1.0R) | Outcome |
+|---|---|---|---|---|---|
+| `invalidation_sl` 3903.535 | 3901.111 | 39.30 = 4.05× | invalid | — | — |
+| GC VAL 3907.274 | 3904.850 | 35.61 = 3.67× | invalid | — | — |
+| GC POC 3915.674 (not in §2 list) | 3913.250 | 27.16 = 2.80× | invalid | 3967.57 | high 3966.292 → MFE 0.83R? actually 0.92R, no TP |
+| GC VAH 3946.174 | above entry | — | not stop side | — | — |
+| swing_high 3919.456 | 3917.032 | 23.38 = **2.41×** | valid | 3963.790 | hits 14:45 H3966.292; min 3934.681 survives → +1.0R |
+| VWAP 3929.788 | 3927.364 (1.35×) → floor 3925.866 | 14.545 = **1.50×** | valid via floor | 3954.957 | hits 14:30 H3965.218 → +1.0R |
+| last M15 low 3934.681 | 3932.257 (0.84×) → floor 3925.866 | **1.50×** | valid via floor | 3954.957 | hits 14:30 H3965.218 → +1.0R |
+| 1.5×ATR floor | 3925.866 | **1.50×** | valid | 3954.957 | hits 14:30 → +1.0R |
+
+Under the nearest-anchor rule the last M15 low is nearest, so the floor stop 3925.866 / TP 3954.957 is selected (same as v2.3.0 planned) and wins +1.0R under fixed TP. At 14:00 (entry 3937.687, ATR 9.240): swing_high buffered stop 3917.146 = 20.541 = 2.22× valid, TP 3958.228 hits 14:30; floor stop 3923.827/TP 3951.547 also hits 14:30; both survive the 3934.681 low. Note raising the cap to 3.0× (retro suggestion) would admit POC at 2.80× but its +1.0R TP 3967.57 was never reached (session high 3966.292, 1.3 pts short) → not a strict win; floor/pivot fallback within 2.5× is better on this day. Optional separate fix: `structure_analyst.md:56-63` nearest-side filter for `invalidation_sl`/`target_tp` — do not bundle globally because it changes stops for existing trades.
+
+### 4. Side effects
+- **4 v2.3.0 full-stop losses**: stops 1.44× (v2b_03), 1.86× (v2c_01), 1.91× (v2a_05), 2.10× (v2b_05) (`retro-loss-autopsy.md:8-13`). A fallback that activates only when the buffered anchor >2.5×ATR leaves all 11 v2.3.0 trades (and all 4 full stops) **unchanged**; it only converts previously skipped `STOP_TOO_WIDE` wakes into new trades. (Global nearest-anchor rewrite would alter v2b_03 etc.; keep separate.)
+- **2-agent 7 `STOP_TOO_WIDE` skips** (verified): `o2a_02` 11-02 14:15 (identical setup to v24a_01), `o2a_03` 11-03 13:15/13:45/14:00, `o2b_01` 12-16 13:45 (also LEAN+LEAN → E4 still fails without a STONG specialist), `o2c_03` 12-04 14:15, `o2c_04` 12-08 13:30. Using last-bar extreme + buffer, all 7 geometry stops become valid (widths 1.50–2.06× after floor), but max one position/symbol collapses `o2a_03`'s three wakes to sequential entries. Approximate M5/M15 counterfactual (speculative; ignores latency/slippage/next-tick fills): o2a_02 11-02 ≈ +1R (TP 3954.96 hit 14:30); o2a_03 11-03 13:15 TP 3948.66 hit 13:25 (+1R), then 13:45 re-entry floor stop 3949.94 eventually hit at 15:15 low 3922.85 (−1R) → ≈0 net; o2c_03 12-04 ≈ +0.3–0.8R (TP 3746.8 not reached before 16:00; stop 3704.28 survives low 3706.7 by 2.4 pts); o2c_04 12-08 ≈ −1R (stop 3771.8 hit 13:45 high 3773.36; last-high 2.06× stop 3776.4 survives but session-end ≈−0.9R). Net modest positive; O2 trades go from 4 to ~8–9, still short of `trades>=10`, so fallback alone does **not** fix O2’s trade-count fail (E4/other change would be needed).
+
+### 5. Recommendation
+**Evidence-backed:** geometry gap is real and TP-independent; frozen v2.4.0 yields 0 trades on a +70-pt/7.2×ATR day; a local fallback recovers +1.0R at 14:15 (or 14:00) under TP 1.0R; v2.3.0’s win depended on a PM deviation and its own 14:00 decision skipped the identical setup; pure fallback leaves the existing 11-trade/4-loss v2.3.0 sample untouched; the 2.5× cap is not mandated by the $50 risk budget.
+**Speculative:** forward expectancy of fallback stops (n=1 3-agent day + 4 approximate O2 days); whether O2 reaches 10 trades; and TP interaction — on this fallback trade MFE was 1.78R and a 1.4R TP would have hit (3960.77), capturing +1.4R vs +1.0R, so TP 1.0R may cap upside on tight-stop trend entries (n=1).
+
+**Recommendation: (c).** Do not abort v2.4.0 on one 0-trade day; finish the frozen 14-day v2.4.0 run (remaining 13 days previously yielded 10 v2.3.0 trades, so `trades>=10` is still attainable; `pre_registration.md:146-154`). Then make the §2 anchor-precedence/floor fallback the **single change in v2.5.0** (retaining TP 1.0R) per the pre-registration rule that iteration 2 entry-quality fixes are not mixed into iteration 1 (`pre_registration.md:155-157`). Avoid (b) jumping to combined changes without a clean TP result; if budget forces stopping v2.4.0 now, choose (a): geometry-only iteration with TP at 1.4R, then re-test TP 1.0R. Separately fix the `playbook.md:24` vs `:35` cutoff contradiction (no effect on 11-02 because 14:30 was pre-high; removes `CUTOFF_1430Z` ambiguity seen in `o2c_03`).
