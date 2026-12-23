@@ -55,3 +55,10 @@ Trades:
 
 - Trade: BUY 0.03 @3937.267 (stressed fill) / SL 3923.827 / TP 3951.547 → EXIT_TP, net **+$42.63**, R **+1.057**, commission $0.21.
 - 1 trade, 1 win, strict WR 100% (n=1).
+
+## v2.5.0 day-2 (authorized single day, 2026-11-03)
+
+- 1 trade: BUY 0.03 @3963.682 (stressed fill) / SL 3947.918 / TP 3980.73 → **EXIT_SL**,
+  net **-$47.50**, R **-1.012** (stressed).
+- 1 trade, 0 wins, 1 loss, strict WR 0% (n=1).
+- Running v2.5.0 2-day total: 2 trades (1W/1L), stressed net **-$4.87**.

@@ -155,3 +155,14 @@ Result: **1 trade, 1 win, stressed net +$42.63, avg R +1.057, strict WR 100% (n=
 - Score file: `run_v250_pilot/score_v25p_01_stress.json`.
 
 Awaiting user authorization before any further days / iterations.
+
+### v2.5.0 day-2 (authorized single day): v25d2_01 (2026-11-03, seed 7502)
+
+- 13:00 WAIT (E4 no STRONG); 13:15 WAIT (E5 flow STRONG_BEAR opposes BUY);
+  13:30 WAIT (SHOCK_HALT, ratio 3.0007); 13:45 PROPOSE_ENTRY BUY 0.03 @3964.383,
+  SL 3948.036 (primary invalidation 3950.444 − 0.25×ATR, d=16.35 ≈1.68×ATR),
+  TP 3980.73 (1.0R); 14:00/14:15 WAIT hold bracket (floated -0.19R then -0.92R);
+  SL hit → EXIT_SL.
+- Stressed score: 1 trade, 0 wins, 1 loss, net **-$47.50**, avg R **-1.012**,
+  commission $0.21 (`run_v250_d2/score_v25d2_01_stress.json`).
+- v2.5.0 2-day running total: 2 trades (1W/1L), stressed net -$4.87.
